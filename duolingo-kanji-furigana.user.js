@@ -1371,6 +1371,56 @@
   const trackedNodes = new Map();
   // Track inline phrase containers (e.g. split <ruby>/<span>) -> { hiddenElements, hiddenTexts, container, wordCount }
   const trackedContainers = new Map();
+  // Track already-dismissed app upsell buttons/modals
+  const dismissedPrompts = new WeakSet();
+
+  function dismissAppUpsell(rootNode = document.body) {
+    if (!rootNode || rootNode.nodeType !== Node.ELEMENT_NODE) return;
+
+    const candidates = rootNode.matches('[role="dialog"], [aria-modal="true"]')
+      ? [rootNode]
+      : Array.from(rootNode.querySelectorAll('[role="dialog"], [aria-modal="true"], div, section'));
+
+    for (const el of candidates) {
+      if (!el.isConnected || dismissedPrompts.has(el)) continue;
+      // Avoid matching huge top-level app wrappers
+      if (el === document.body || el === document.documentElement) continue;
+
+      const text = (el.textContent || '').toLowerCase();
+      if (!text.includes('continue in browser')) continue;
+      if (
+        !text.includes('get the full experience') &&
+        !text.includes('continue in app') &&
+        !text.includes('duolingo app')
+      ) {
+        continue;
+      }
+
+      // Prefer the innermost container that holds both the message and button
+      const hasInnerMatch = Array.from(el.children).some((child) => {
+        const ct = (child.textContent || '').toLowerCase();
+        return ct.includes('continue in browser') && (ct.includes('duolingo app') || ct.includes('continue in app'));
+      });
+      if (hasInnerMatch) continue;
+
+      dismissedPrompts.add(el);
+
+      const buttons = el.querySelectorAll('button, a, [role="button"]');
+      let clicked = false;
+      for (const btn of buttons) {
+        const bt = (btn.textContent || '').trim().toLowerCase();
+        if (bt === 'continue in browser' || bt.includes('continue in browser')) {
+          btn.click();
+          clicked = true;
+          break;
+        }
+      }
+
+      if (!clicked) {
+        el.style.setProperty('display', 'none', 'important');
+      }
+    }
+  }
 
   function rebuildConverter() {
     converter = globalThis.DuolingoKanjiConverter.createConverter(
@@ -1739,6 +1789,9 @@
           ) {
             continue;
           }
+          if (added.nodeType === Node.ELEMENT_NODE) {
+            dismissAppUpsell(added);
+          }
           scanSubtree(added);
         }
       }
@@ -1774,6 +1827,7 @@
     settings = { ...DEFAULT_SETTINGS, ...newSettings };
     applyVisualSettings();
     restoreAll();
+    dismissAppUpsell(document.body);
     if (settings.enabled) {
       rebuildConverter();
       scanSubtree(document.body);
