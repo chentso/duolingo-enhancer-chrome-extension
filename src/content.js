@@ -442,24 +442,89 @@
     }
   }
 
-  function init() {
-    chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
-      loadAndApplySettings(stored);
-      startObserver();
+  function hasChromeStorage() {
+    return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync;
+  }
+
+  function loadUserscriptSettings() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const raw = GM_getValue('dl_kanji_settings', null);
+        if (raw) {
+          return { ...DEFAULT_SETTINGS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) };
+        }
+      } else if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('dl_kanji_settings');
+        if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      }
+    } catch (_e) {
+      // ignore storage parse errors
+    }
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  function saveUserscriptSettings(next) {
+    try {
+      const json = JSON.stringify(next);
+      if (typeof GM_setValue === 'function') {
+        GM_setValue('dl_kanji_settings', json);
+      } else if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('dl_kanji_settings', json);
+      }
+    } catch (_e) {
+      // ignore storage write errors
+    }
+  }
+
+  function registerUserscriptMenu() {
+    if (typeof GM_registerMenuCommand !== 'function') return;
+
+    GM_registerMenuCommand('Toggle Kanji & Furigana (On/Off)', () => {
+      const next = { ...settings, enabled: !settings.enabled };
+      saveUserscriptSettings(next);
+      loadAndApplySettings(next);
     });
 
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'sync') return;
+    GM_registerMenuCommand('Toggle Hover-Only Furigana', () => {
+      const next = { ...settings, hoverOnly: !settings.hoverOnly };
+      saveUserscriptSettings(next);
+      loadAndApplySettings(next);
+    });
+
+    GM_registerMenuCommand('Switch Mode (Hiragana→Kanji / Kanji-only)', () => {
+      const nextMode = settings.mode === 'kanji_and_furigana' ? 'furigana_only' : 'kanji_and_furigana';
+      const next = { ...settings, mode: nextMode };
+      saveUserscriptSettings(next);
+      loadAndApplySettings(next);
+    });
+  }
+
+  function init() {
+    if (hasChromeStorage()) {
       chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
         loadAndApplySettings(stored);
+        startObserver();
       });
-    });
 
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg && msg.type === 'GET_STATS') {
-        sendResponse(getStats());
+      chrome.storage.onChanged.addListener((_changes, area) => {
+        if (area !== 'sync') return;
+        chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
+          loadAndApplySettings(stored);
+        });
+      });
+
+      if (chrome.runtime && chrome.runtime.onMessage) {
+        chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+          if (msg && msg.type === 'GET_STATS') {
+            sendResponse(getStats());
+          }
+        });
       }
-    });
+    } else {
+      loadAndApplySettings(loadUserscriptSettings());
+      startObserver();
+      registerUserscriptMenu();
+    }
   }
 
   if (document.readyState === 'loading') {
