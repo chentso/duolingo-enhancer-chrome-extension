@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Duolingo Kanji &amp; Furigana</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <span class="badge"><ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby></span>
+        <div>
+          <h1>Duolingo Kanji</h1>
+          <p class="subtitle">Always show Kanji + Furigana</p>
+        </div>
+      </div>
+      <label class="switch" title="Enable or disable extension">
+        <input type="checkbox" id="enabledToggle" checked />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="preview-card">
+      <div class="preview-label">Preview</div>
+      <div class="preview-sample" id="previewSample">
+        <ruby>私<rt>わたし</rt></ruby>は<ruby>日本語<rt>にほんご</rt></ruby>を<ruby>勉強<rt>べんきょう</rt></ruby>します
+      </div>
+    </section>
+
+    <section class="section">
+      <label class="field-label" for="modeSelect">Display Mode</label>
+      <select id="modeSelect" class="select">
+        <option value="kanji_and_furigana">Hiragana → Kanji + Furigana (Recommended)</option>
+        <option value="furigana_only">Add Furigana to existing Kanji only</option>
+      </select>
+    </section>
+
+    <section class="section">
+      <div class="row-between">
+        <label class="field-label" for="sizeRange">Furigana Size</label>
+        <span class="value-pill" id="sizeValue">58%</span>
+      </div>
+      <input type="range" id="sizeRange" min="45" max="85" step="1" value="58" class="range" />
+    </section>
+
+    <section class="section row-between">
+      <div>
+        <div class="field-label">Hover-only Furigana</div>
+        <div class="hint">Hide readings until you hover over a word</div>
+      </div>
+      <label class="switch switch-sm">
+        <input type="checkbox" id="hoverOnlyToggle" />
+        <span class="slider"></span>
+      </label>
+    </section>
+
+    <section class="section overrides-section">
+      <div class="field-label">Custom Word Overrides</div>
+      <div class="hint">Example: <code>はし</code> → <code>橋[はし]</code> or <code>食[た]べる</code></div>
+      <form id="overrideForm" class="override-form">
+        <input type="text" id="overrideKey" placeholder="はし" class="input input-sm" required />
+        <span class="arrow">→</span>
+        <input type="text" id="overrideVal" placeholder="橋[はし]" class="input" required />
+        <button type="submit" class="btn-add">Add</button>
+      </form>
+      <ul id="overrideList" class="override-list"></ul>
+    </section>
+
+    <footer class="footer">
+      <span id="statsText">Open duolingo.com to see enhanced words</span>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

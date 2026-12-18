@@ -1,0 +1,43 @@
+:root {
+  --dl-furigana-size: 0.58em;
+  --dl-furigana-color: inherit;
+}
+
+.dl-kanji-hidden-orig {
+  display: none !important;
+}
+
+.dl-kanji-injected {
+  display: inline;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+.dl-kanji-ruby {
+  ruby-position: over;
+  ruby-align: center;
+  line-height: 1.9;
+}
+
+.dl-kanji-ruby > rt {
+  font-size: var(--dl-furigana-size, 0.58em);
+  line-height: 1.1;
+  font-weight: 500;
+  color: var(--dl-furigana-color, inherit);
+  opacity: 0.85;
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: center;
+  transition: opacity 0.15s ease;
+}
+
+/* Hover-only furigana mode */
+html.dl-kanji-hover-only .dl-kanji-ruby > rt {
+  opacity: 0;
+}
+
+html.dl-kanji-hover-only .dl-kanji-ruby:hover > rt,
+html.dl-kanji-hover-only .dl-kanji-injected:hover .dl-kanji-ruby > rt {
+  opacity: 0.9;
+}

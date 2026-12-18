@@ -1,0 +1,470 @@
+(function () {
+  'use strict';
+
+  const DEFAULT_SETTINGS = {
+    enabled: true,
+    mode: 'kanji_and_furigana', // 'kanji_and_furigana' | 'furigana_only'
+    furiganaSize: 58,           // percentage (45 - 85)
+    hoverOnly: false,
+    customOverrides: {}         // { "はし": "橋[はし]" }
+  };
+
+  const SKIP_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT',
+    'SELECT', 'OPTION', 'SVG', 'CANVAS', 'VIDEO', 'AUDIO',
+    'RT', 'RP', 'CODE', 'PRE'
+  ]);
+
+  const NON_LEAF_BLOCK_TAGS = new Set([
+    'DIV', 'P', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'MAIN', 'ASIDE',
+    'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH',
+    'BUTTON', 'A', 'FORM', 'FIELDSET', 'IMG', 'SVG', 'CANVAS', 'VIDEO', 'AUDIO',
+    'INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'
+  ]);
+
+  const HAS_KANA_RE = /[\u3040-\u309F\u30A0-\u30FF]/;
+
+  let settings = { ...DEFAULT_SETTINGS };
+  let converter = null;
+  let observer = null;
+  let isMutating = false;
+
+  // Track original Text nodes -> { original, container, wordCount }
+  const trackedNodes = new Map();
+  // Track inline phrase containers (e.g. split <ruby>/<span>) -> { hiddenElements, hiddenTexts, container, wordCount }
+  const trackedContainers = new Map();
+
+  function rebuildConverter() {
+    converter = globalThis.DuolingoKanjiConverter.createConverter(
+      globalThis.DuolingoKanjiDict,
+      settings.customOverrides
+    );
+  }
+
+  function applyVisualSettings() {
+    const root = document.documentElement;
+    if (!root) return;
+    const sizeEm = Math.max(40, Math.min(90, Number(settings.furiganaSize) || 58)) / 100;
+    root.style.setProperty('--dl-furigana-size', `${sizeEm}em`);
+    root.classList.toggle('dl-kanji-hover-only', Boolean(settings.hoverOnly));
+  }
+
+  function shouldSkipElement(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
+    if (SKIP_TAGS.has(el.tagName)) return true;
+    if (el.classList.contains('dl-kanji-injected')) return true;
+    if (el.classList.contains('dl-kanji-hidden-orig')) return true;
+    if (el.isContentEditable) return true;
+    if (el.closest('.dl-kanji-injected, .dl-kanji-hidden-orig, [contenteditable="true"], [contenteditable=""]')) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if `el` already contains Duolingo's own Japanese furigana (<rt> with kana).
+   */
+  function hasExistingJapaneseFurigana(el) {
+    const rts = el.querySelectorAll('rt');
+    for (const rt of rts) {
+      if (HAS_KANA_RE.test(rt.textContent || '')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Extracts visible base text from an element, ignoring <rt> and <rp>.
+   */
+  function getBaseText(el) {
+    let text = '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('rt, rp, .dl-kanji-injected, .dl-kanji-hidden-orig')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let current;
+    while ((current = walker.nextNode())) {
+      text += current.nodeValue;
+    }
+    return text;
+  }
+
+  /**
+   * Checks if an element is an inline phrase container (e.g. <span dir="ltr">
+   * containing split <ruby> or <span> characters) that should be processed as one unit.
+   */
+  const PHRASE_CONTAINER_TAGS = new Set([
+    'SPAN', 'RUBY', 'P', 'LABEL', 'B', 'STRONG', 'EM', 'I',
+    'H1', 'H2', 'H3', 'H4', 'H5', 'H6'
+  ]);
+
+  function isInlinePhraseContainer(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (!PHRASE_CONTAINER_TAGS.has(el.tagName)) return false;
+    if (shouldSkipElement(el)) return false;
+    if (trackedContainers.has(el)) return false;
+
+    // Must have element children (otherwise text node walker handles it directly)
+    if (el.children.length === 0) return false;
+
+    // Must not contain block/interactive/media descendants
+    for (const desc of el.querySelectorAll('*')) {
+      if (NON_LEAF_BLOCK_TAGS.has(desc.tagName) || desc.classList.contains('dl-kanji-injected')) {
+        return false;
+      }
+    }
+
+    if (hasExistingJapaneseFurigana(el)) return false;
+
+    const baseText = getBaseText(el);
+    if (!baseText || !baseText.trim()) return false;
+    return globalThis.DuolingoKanjiConverter.HAS_JAPANESE_RE.test(baseText);
+  }
+
+  function buildInjectedSpan(segments) {
+    const span = document.createElement('span');
+    span.className = 'dl-kanji-injected';
+    span.setAttribute('data-dl-kanji', '1');
+
+    for (const seg of segments) {
+      if (Array.isArray(seg)) {
+        const ruby = document.createElement('ruby');
+        ruby.className = 'dl-kanji-ruby';
+        ruby.appendChild(document.createTextNode(seg[0]));
+
+        const rt = document.createElement('rt');
+        rt.textContent = seg[1];
+        ruby.appendChild(rt);
+
+        span.appendChild(ruby);
+      } else {
+        span.appendChild(document.createTextNode(seg));
+      }
+    }
+
+    return span;
+  }
+
+  function processPhraseContainer(el) {
+    if (!settings.enabled || !converter) return false;
+    if (!isInlinePhraseContainer(el)) return false;
+
+    const baseText = getBaseText(el);
+    const result = converter.convertText(baseText, settings.mode);
+    if (!result.changed) return false;
+
+    const container = buildInjectedSpan(result.segments);
+    const hiddenElements = [];
+    const hiddenTexts = [];
+
+    isMutating = true;
+    try {
+      for (const child of Array.from(el.childNodes)) {
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          child.classList.add('dl-kanji-hidden-orig');
+          hiddenElements.push(child);
+        } else if (child.nodeType === Node.TEXT_NODE && child.nodeValue !== '') {
+          hiddenTexts.push({ node: child, original: child.nodeValue });
+          child.nodeValue = '';
+        }
+      }
+      el.appendChild(container);
+      trackedContainers.set(el, {
+        hiddenElements,
+        hiddenTexts,
+        container,
+        wordCount: result.wordCount
+      });
+    } finally {
+      isMutating = false;
+    }
+    return true;
+  }
+
+  function processTextNode(textNode) {
+    if (!settings.enabled || !converter) return;
+    if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return;
+    if (trackedNodes.has(textNode)) return;
+
+    const parent = textNode.parentElement;
+    if (!parent || shouldSkipElement(parent)) return;
+    if (parent.closest('rt, rp')) return;
+
+    // If inside a <ruby> that already has Japanese furigana, skip
+    const rubyAncestor = parent.closest('ruby');
+    if (rubyAncestor && hasExistingJapaneseFurigana(rubyAncestor)) return;
+
+    const text = textNode.nodeValue;
+    if (!text || !text.trim()) return;
+    if (!globalThis.DuolingoKanjiConverter.HAS_JAPANESE_RE.test(text)) return;
+
+    const result = converter.convertText(text, settings.mode);
+    if (!result.changed) return;
+
+    const container = buildInjectedSpan(result.segments);
+
+    isMutating = true;
+    try {
+      trackedNodes.set(textNode, {
+        original: text,
+        container,
+        wordCount: result.wordCount
+      });
+      textNode.nodeValue = '';
+      parent.insertBefore(container, textNode.nextSibling);
+    } finally {
+      isMutating = false;
+    }
+  }
+
+  function scanSubtree(rootNode) {
+    if (!settings.enabled || !rootNode) return;
+
+    if (rootNode.nodeType === Node.TEXT_NODE) {
+      processTextNode(rootNode);
+      return;
+    }
+
+    if (rootNode.nodeType !== Node.ELEMENT_NODE) return;
+    if (shouldSkipElement(rootNode)) return;
+
+    // 1. Check inline phrase containers (handles split <ruby> / <span> per-character words)
+    const candidates = [rootNode, ...rootNode.querySelectorAll('*')];
+    for (const el of candidates) {
+      if (!el.isConnected || shouldSkipElement(el)) continue;
+      // Skip if an ancestor was already processed as a phrase container
+      let ancestorProcessed = false;
+      let p = el.parentElement;
+      while (p) {
+        if (trackedContainers.has(p)) {
+          ancestorProcessed = true;
+          break;
+        }
+        p = p.parentElement;
+      }
+      if (!ancestorProcessed) {
+        processPhraseContainer(el);
+      }
+    }
+
+    // 2. Process remaining standalone text nodes
+    const walker = document.createTreeWalker(
+      rootNode,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          const p = node.parentElement;
+          if (!p || shouldSkipElement(p)) return NodeFilter.FILTER_REJECT;
+          if (p.closest('rt, rp')) return NodeFilter.FILTER_REJECT;
+          let anc = p;
+          while (anc) {
+            if (trackedContainers.has(anc)) return NodeFilter.FILTER_REJECT;
+            anc = anc.parentElement;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      }
+    );
+
+    const nodes = [];
+    let current;
+    while ((current = walker.nextNode())) {
+      nodes.push(current);
+    }
+
+    for (const node of nodes) {
+      processTextNode(node);
+    }
+  }
+
+  function restoreNode(textNode) {
+    const entry = trackedNodes.get(textNode);
+    if (!entry) return;
+
+    isMutating = true;
+    try {
+      if (textNode.parentNode && textNode.nodeValue === '') {
+        textNode.nodeValue = entry.original;
+      }
+      if (entry.container && entry.container.parentNode) {
+        entry.container.parentNode.removeChild(entry.container);
+      }
+      trackedNodes.delete(textNode);
+    } finally {
+      isMutating = false;
+    }
+  }
+
+  function restoreContainer(el) {
+    const entry = trackedContainers.get(el);
+    if (!entry) return;
+
+    isMutating = true;
+    try {
+      for (const childEl of entry.hiddenElements) {
+        if (childEl && childEl.classList) {
+          childEl.classList.remove('dl-kanji-hidden-orig');
+        }
+      }
+      for (const item of entry.hiddenTexts) {
+        if (item.node && item.node.parentNode && item.node.nodeValue === '') {
+          item.node.nodeValue = item.original;
+        }
+      }
+      if (entry.container && entry.container.parentNode) {
+        entry.container.parentNode.removeChild(entry.container);
+      }
+      trackedContainers.delete(el);
+    } finally {
+      isMutating = false;
+    }
+  }
+
+  function restoreAll() {
+    for (const textNode of Array.from(trackedNodes.keys())) {
+      restoreNode(textNode);
+    }
+    for (const el of Array.from(trackedContainers.keys())) {
+      restoreContainer(el);
+    }
+    isMutating = true;
+    try {
+      document.querySelectorAll('.dl-kanji-injected').forEach((el) => el.remove());
+      document.querySelectorAll('.dl-kanji-hidden-orig').forEach((el) => {
+        el.classList.remove('dl-kanji-hidden-orig');
+      });
+    } finally {
+      isMutating = false;
+    }
+  }
+
+  function cleanupDisconnected() {
+    for (const [textNode, entry] of trackedNodes.entries()) {
+      if (!textNode.isConnected) {
+        if (entry.container && entry.container.parentNode) {
+          isMutating = true;
+          try {
+            entry.container.parentNode.removeChild(entry.container);
+          } finally {
+            isMutating = false;
+          }
+        }
+        trackedNodes.delete(textNode);
+      }
+    }
+    for (const [el] of trackedContainers.entries()) {
+      if (!el.isConnected) {
+        trackedContainers.delete(el);
+      }
+    }
+  }
+
+  function handleMutations(mutations) {
+    if (isMutating || !settings.enabled) return;
+
+    for (const mutation of mutations) {
+      if (mutation.type === 'characterData') {
+        const target = mutation.target;
+        if (trackedNodes.has(target)) {
+          if (target.nodeValue !== '') {
+            const entry = trackedNodes.get(target);
+            isMutating = true;
+            try {
+              if (entry.container && entry.container.parentNode) {
+                entry.container.parentNode.removeChild(entry.container);
+              }
+              trackedNodes.delete(target);
+            } finally {
+              isMutating = false;
+            }
+            processTextNode(target);
+          }
+        } else {
+          processTextNode(target);
+        }
+      } else if (mutation.type === 'childList') {
+        if (mutation.removedNodes.length > 0) {
+          cleanupDisconnected();
+        }
+        for (const added of mutation.addedNodes) {
+          if (
+            added.nodeType === Node.ELEMENT_NODE &&
+            added.classList &&
+            added.classList.contains('dl-kanji-injected')
+          ) {
+            continue;
+          }
+          scanSubtree(added);
+        }
+      }
+    }
+  }
+
+  function startObserver() {
+    if (observer) return;
+    observer = new MutationObserver(handleMutations);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+  }
+
+  function getStats() {
+    let wordsEnhanced = 0;
+    for (const [textNode, entry] of trackedNodes.entries()) {
+      if (textNode.isConnected) {
+        wordsEnhanced += entry.wordCount;
+      }
+    }
+    for (const [el, entry] of trackedContainers.entries()) {
+      if (el.isConnected) {
+        wordsEnhanced += entry.wordCount;
+      }
+    }
+    return { wordsEnhanced };
+  }
+
+  function loadAndApplySettings(newSettings) {
+    settings = { ...DEFAULT_SETTINGS, ...newSettings };
+    applyVisualSettings();
+    restoreAll();
+    if (settings.enabled) {
+      rebuildConverter();
+      scanSubtree(document.body);
+    }
+  }
+
+  function init() {
+    chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
+      loadAndApplySettings(stored);
+      startObserver();
+    });
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'sync') return;
+      chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
+        loadAndApplySettings(stored);
+      });
+    });
+
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg && msg.type === 'GET_STATS') {
+        sendResponse(getStats());
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
