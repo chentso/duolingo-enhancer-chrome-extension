@@ -141,6 +141,8 @@
     ['ほんだ', '本田'],
     ['たろう', '太郎'],
     ['はなこ', '花子'],
+    ['けん', '健'],
+    ['けんさん', [['健', 'けん'], 'さん']],
     ['けんじ', '健二'],
     ['なおみ', '直美'],
 
@@ -1489,7 +1491,7 @@
    * containing split <ruby> or <span> characters) that should be processed as one unit.
    */
   const PHRASE_CONTAINER_TAGS = new Set([
-    'SPAN', 'RUBY', 'P', 'LABEL', 'B', 'STRONG', 'EM', 'I',
+    'SPAN', 'RUBY', 'P', 'LABEL', 'BUTTON', 'B', 'STRONG', 'EM', 'I',
     'H1', 'H2', 'H3', 'H4', 'H5', 'H6'
   ]);
 
@@ -1891,19 +1893,44 @@
     });
   }
 
+  function cleanupInstance() {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    restoreAll();
+  }
+
   function init() {
+    if (typeof window !== 'undefined' && typeof window.__dlKanjiCleanup === 'function') {
+      try {
+        window.__dlKanjiCleanup();
+      } catch (_e) {
+        // ignore cleanup errors from invalidated previous instance
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.__dlKanjiCleanup = cleanupInstance;
+    }
+
     if (hasChromeStorage()) {
+      const storageChangeListener = (_changes, area) => {
+        if (area !== 'sync') return;
+        try {
+          chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
+            loadAndApplySettings(stored);
+          });
+        } catch (_e) {
+          cleanupInstance();
+        }
+      };
+
       chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
         loadAndApplySettings(stored);
         startObserver();
       });
 
-      chrome.storage.onChanged.addListener((_changes, area) => {
-        if (area !== 'sync') return;
-        chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
-          loadAndApplySettings(stored);
-        });
-      });
+      chrome.storage.onChanged.addListener(storageChangeListener);
 
       if (chrome.runtime && chrome.runtime.onMessage) {
         chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

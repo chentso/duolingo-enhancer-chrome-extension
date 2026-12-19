@@ -4,11 +4,15 @@
   "version": "1.0.0",
   "description": "Always display Japanese Kanji with Furigana on top in Duolingo lessons, even when Duolingo only shows Hiragana.",
   "permissions": [
-    "storage"
+    "storage",
+    "scripting"
   ],
   "host_permissions": [
     "https://*.duolingo.com/*"
   ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
