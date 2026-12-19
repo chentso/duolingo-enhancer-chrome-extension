@@ -2,7 +2,9 @@
 
 async function reinjectDuolingoTabs() {
   try {
-    const tabs = await chrome.tabs.query({ url: 'https://*.duolingo.com/*' });
+    const tabs = await chrome.tabs.query({
+      url: ['https://*.duolingo.com/*', 'https://duolingo.com/*']
+    });
     for (const tab of tabs) {
       if (!tab.id) continue;
       try {

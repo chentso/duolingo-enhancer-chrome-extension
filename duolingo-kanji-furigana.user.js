@@ -1491,7 +1491,7 @@
    * containing split <ruby> or <span> characters) that should be processed as one unit.
    */
   const PHRASE_CONTAINER_TAGS = new Set([
-    'SPAN', 'RUBY', 'P', 'LABEL', 'BUTTON', 'B', 'STRONG', 'EM', 'I',
+    'SPAN', 'RUBY', 'P', 'LABEL', 'BUTTON', 'DIV', 'B', 'STRONG', 'EM', 'I',
     'H1', 'H2', 'H3', 'H4', 'H5', 'H6'
   ]);
 
@@ -1511,7 +1511,21 @@
       }
     }
 
-    if (hasExistingJapaneseFurigana(el)) return false;
+    if (el.tagName === 'RUBY' && hasExistingJapaneseFurigana(el)) return false;
+    if (el.tagName !== 'RUBY' && hasExistingJapaneseFurigana(el)) {
+      // Only skip if there is no bare kanji/kana outside existing <ruby> tags
+      let bareText = '';
+      for (const child of el.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          bareText += child.nodeValue;
+        } else if (child.nodeType === Node.ELEMENT_NODE && child.tagName !== 'RUBY') {
+          bareText += getBaseText(child);
+        }
+      }
+      if (!globalThis.DuolingoKanjiConverter.HAS_JAPANESE_RE.test(bareText)) {
+        return false;
+      }
+    }
 
     const baseText = getBaseText(el);
     if (!baseText || !baseText.trim()) return false;
