@@ -111,6 +111,42 @@
     return false;
   }
 
+  const PURE_KANA_RE = /^[\u3040-\u309F\u30A0-\u30FFー]+$/;
+
+  /**
+   * Returns true if `el` already has Duolingo's non-<ruby> furigana rendered
+   * visually above it (a smaller, pure-kana sibling element positioned above `el`).
+   */
+  function hasVisualFuriganaAbove(el) {
+    if (!el || typeof window === 'undefined' || !window.getComputedStyle) return false;
+    let cur = el;
+    for (let depth = 0; depth < 2 && cur && cur.parentElement; depth++) {
+      const parent = cur.parentElement;
+      if (parent.children.length >= 2 && parent.children.length <= 4) {
+        const curRect = cur.getBoundingClientRect();
+        const curSize = parseFloat(window.getComputedStyle(cur).fontSize) || 0;
+        if (curSize > 0 && curRect.height > 0) {
+          for (const sib of parent.children) {
+            if (sib === cur) continue;
+            if (sib.classList.contains('dl-kanji-injected') || sib.classList.contains('dl-kanji-hidden-orig')) {
+              continue;
+            }
+            const sibText = (sib.textContent || '').trim();
+            if (!sibText || !PURE_KANA_RE.test(sibText)) continue;
+            const sibSize = parseFloat(window.getComputedStyle(sib).fontSize) || 0;
+            if (sibSize <= 0 || sibSize >= curSize * 0.85) continue;
+            const sibRect = sib.getBoundingClientRect();
+            if (sibRect.height > 0 && sibRect.bottom <= curRect.top + 8) {
+              return true;
+            }
+          }
+        }
+      }
+      cur = parent;
+    }
+    return false;
+  }
+
   /**
    * Returns true if `el` already contains Duolingo's own Japanese furigana (<rt> with kana).
    */
@@ -182,6 +218,7 @@
     }
 
     if (el.tagName === 'RUBY' && hasExistingJapaneseFurigana(el)) return false;
+    if (hasVisualFuriganaAbove(el)) return false;
     if (el.tagName !== 'RUBY' && hasExistingJapaneseFurigana(el)) {
       // Only skip if there is no bare kanji/kana outside existing <ruby> tags
       let bareText = '';
@@ -274,6 +311,7 @@
     // If inside a <ruby> that already has Japanese furigana, skip
     const rubyAncestor = parent.closest('ruby');
     if (rubyAncestor && hasExistingJapaneseFurigana(rubyAncestor)) return;
+    if (hasVisualFuriganaAbove(parent)) return;
 
     const text = textNode.nodeValue;
     if (!text || !text.trim()) return;
