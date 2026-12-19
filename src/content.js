@@ -164,9 +164,19 @@
     // Must have element children (otherwise text node walker handles it directly)
     if (el.children.length === 0) return false;
 
-    // Must not contain block/interactive/media descendants
+    // Must not contain interactive/media descendants or separate text-bearing block badges
     for (const desc of el.querySelectorAll('*')) {
-      if (NON_LEAF_BLOCK_TAGS.has(desc.tagName) || desc.classList.contains('dl-kanji-injected')) {
+      if (desc.classList.contains('dl-kanji-injected')) return false;
+      const tag = desc.tagName;
+      if (
+        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+        tag === 'IMG' || tag === 'SVG' || tag === 'CANVAS' ||
+        tag === 'VIDEO' || tag === 'AUDIO' || tag === 'IFRAME' ||
+        tag === 'BUTTON' || tag === 'A'
+      ) {
+        return false;
+      }
+      if (NON_LEAF_BLOCK_TAGS.has(tag) && (desc.textContent || '').trim().length > 0) {
         return false;
       }
     }
@@ -299,23 +309,12 @@
     if (rootNode.nodeType !== Node.ELEMENT_NODE) return;
     if (shouldSkipElement(rootNode)) return;
 
-    // 1. Check inline phrase containers (handles split <ruby> / <span> per-character words)
-    const candidates = [rootNode, ...rootNode.querySelectorAll('*')];
+    // 1. Check inline phrase containers bottom-up (innermost first)
+    const candidates = [rootNode, ...rootNode.querySelectorAll('*')].reverse();
     for (const el of candidates) {
       if (!el.isConnected || shouldSkipElement(el)) continue;
-      // Skip if an ancestor was already processed as a phrase container
-      let ancestorProcessed = false;
-      let p = el.parentElement;
-      while (p) {
-        if (trackedContainers.has(p)) {
-          ancestorProcessed = true;
-          break;
-        }
-        p = p.parentElement;
-      }
-      if (!ancestorProcessed) {
-        processPhraseContainer(el);
-      }
+      if (el.querySelector('.dl-kanji-injected')) continue;
+      processPhraseContainer(el);
     }
 
     // 2. Process remaining standalone text nodes
@@ -609,6 +608,9 @@
       if (chrome.runtime && chrome.runtime.onMessage) {
         chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (msg && msg.type === 'GET_STATS') {
+            sendResponse(getStats());
+          } else if (msg && msg.type === 'RESCAN') {
+            loadAndApplySettings(settings);
             sendResponse(getStats());
           }
         });

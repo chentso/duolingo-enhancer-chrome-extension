@@ -290,8 +290,24 @@ input:checked + .slider:before {
 }
 
 .footer {
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 11.5px;
   color: #6b7280;
   padding-top: 2px;
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  color: #1cb0f6;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.btn-link:hover {
+  text-decoration: underline;
 }

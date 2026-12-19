@@ -20,6 +20,7 @@
   const overrideVal = document.getElementById('overrideVal');
   const overrideList = document.getElementById('overrideList');
   const statsText = document.getElementById('statsText');
+  const rescanBtn = document.getElementById('rescanBtn');
 
   let currentSettings = { ...DEFAULT_SETTINGS };
 
@@ -67,7 +68,7 @@
     });
   }
 
-  function refreshStats() {
+  function refreshStats(allowReinject = true) {
     if (!chrome.tabs || !chrome.tabs.query) return;
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
@@ -77,10 +78,36 @@
       }
       chrome.tabs.sendMessage(tab.id, { type: 'GET_STATS' }, (res) => {
         if (chrome.runtime.lastError || !res) {
-          statsText.textContent = 'Reload Duolingo tab if just installed';
+          if (allowReinject) {
+            chrome.runtime.sendMessage({ type: 'REINJECT_TAB', tabId: tab.id }, (bgRes) => {
+              if (bgRes && bgRes.ok) {
+                setTimeout(() => refreshStats(false), 180);
+              } else {
+                statsText.textContent = 'Reload Duolingo tab if just installed';
+              }
+            });
+          } else {
+            statsText.textContent = 'Reload Duolingo tab if just installed';
+          }
           return;
         }
-        statsText.textContent = `${res.wordsEnhanced} kanji/furigana words active on page`;
+        statsText.textContent = `${res.wordsEnhanced} kanji/furigana words active`;
+      });
+    });
+  }
+
+  if (rescanBtn) {
+    rescanBtn.addEventListener('click', () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const tab = tabs && tabs[0];
+        if (!tab || !tab.id || !tab.url || !tab.url.includes('duolingo.com')) return;
+        chrome.tabs.sendMessage(tab.id, { type: 'RESCAN' }, (res) => {
+          if (chrome.runtime.lastError || !res) {
+            refreshStats(true);
+            return;
+          }
+          statsText.textContent = `${res.wordsEnhanced} kanji/furigana words active`;
+        });
       });
     });
   }
