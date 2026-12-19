@@ -120,12 +120,12 @@
   function hasVisualFuriganaAbove(el) {
     if (!el || typeof window === 'undefined' || !window.getComputedStyle) return false;
     let cur = el;
-    for (let depth = 0; depth < 2 && cur && cur.parentElement; depth++) {
+    for (let depth = 0; depth < 3 && cur && cur.parentElement; depth++) {
       const parent = cur.parentElement;
-      if (parent.children.length >= 2 && parent.children.length <= 4) {
+      if (parent.children.length >= 2) {
         const curRect = cur.getBoundingClientRect();
         const curSize = parseFloat(window.getComputedStyle(cur).fontSize) || 0;
-        if (curSize > 0 && curRect.height > 0) {
+        if (curSize > 0 && curRect.height > 0 && curRect.width > 0) {
           for (const sib of parent.children) {
             if (sib === cur) continue;
             if (sib.classList.contains('dl-kanji-injected') || sib.classList.contains('dl-kanji-hidden-orig')) {
@@ -136,7 +136,11 @@
             const sibSize = parseFloat(window.getComputedStyle(sib).fontSize) || 0;
             if (sibSize <= 0 || sibSize >= curSize * 0.85) continue;
             const sibRect = sib.getBoundingClientRect();
-            if (sibRect.height > 0 && sibRect.bottom <= curRect.top + 8) {
+            if (sibRect.height <= 0 || sibRect.width <= 0) continue;
+            const horizOverlap =
+              sibRect.right > curRect.left - 8 && sibRect.left < curRect.right + 8;
+            const isAbove = sibRect.top < curRect.top + curRect.height * 0.45;
+            if (horizOverlap && isAbove) {
               return true;
             }
           }
