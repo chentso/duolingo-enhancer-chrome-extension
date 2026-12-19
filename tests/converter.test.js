@@ -94,16 +94,14 @@ test('leaves English UI text unchanged', () => {
   assert.equal(res.wordCount, 0);
 });
 
-test('handles common Japanese names like 田中さん without partial matching', () => {
+test('adds furigana to Kanji names like 田中さん but keeps hiragana names as hiragana', () => {
   const conv = createConverter(dict);
   assert.equal(
     conv.convertToHTML('田中さん'),
     '<ruby>田中<rt>たなか</rt></ruby>さん'
   );
-  assert.equal(
-    conv.convertToHTML('たなかさん'),
-    '<ruby>田中<rt>たなか</rt></ruby>さん'
-  );
+  assert.equal(conv.convertToHTML('たなかさん'), 'たなかさん');
+  assert.equal(conv.convertToHTML('けんさん'), 'けんさん');
 });
 
 test('handles かわいかったです as 可愛かったです and avoids 買ったです', () => {
